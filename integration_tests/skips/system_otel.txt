@@ -1,0 +1,3 @@
+# <text in the failure message>          # <why it is expected>
+resource.attributes.cloud.account.id     # cloud metadata panel: collector is not on a cloud VM
+resource.attributes.k8s.cluster.name     # k8s metadata panel: collector is not in Kubernetes

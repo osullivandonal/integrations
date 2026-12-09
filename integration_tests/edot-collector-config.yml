@@ -1,0 +1,118 @@
+# EDOT Collector config for the dashboard contract tests (system_otel).
+# Based on the EDOT sample internal/edot/samples/linux/logs_metrics_traces.yml
+# in elastic/elastic-agent, adapted for: a container with the host mounted at
+# /hostfs, a local Elasticsearch with no auth, and short intervals for testing.
+
+receivers:
+  # Host metrics, read from the host filesystem mounted into the container.
+  hostmetrics/system:
+    root_path: /hostfs
+    collection_interval: 5s
+    scrapers:
+      cpu:
+        metrics:
+          system.cpu.utilization:
+            enabled: true
+          system.cpu.logical.count:
+            enabled: true
+      memory:
+        metrics:
+          system.memory.utilization:
+            enabled: true
+      disk:
+      filesystem:
+      network:
+      processes:
+      load:
+
+  # Host log files. If your EDOT version rejects "filelog", use "file_log"
+  # (the receiver was renamed upstream).
+  filelog/platformlogs:
+    include: [ /hostfs/var/log/*.log ]
+    start_at: beginning
+
+  # Container metrics from the Docker socket (for docker_otel).
+  # Needs CONTAINER_RUNTIME=docker so the collector can read the socket.
+  # docker_stats:
+  #   collection_interval: 10s
+
+  # Traces and logs from telemetrygen (or any SDK).
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+connectors:
+  # Turns traces into the aggregated APM metrics the services panel reads.
+  elasticapm:
+
+processors:
+  resourcedetection:
+    detectors: ["system"]
+    system:
+      hostname_sources: ["os"]
+      resource_attributes:
+        host.name:
+          enabled: true
+        host.id:
+          enabled: false
+        host.arch:
+          enabled: true
+        host.ip:
+          enabled: true
+        host.mac:
+          enabled: true
+        host.cpu.vendor.id:
+          enabled: true
+        host.cpu.family:
+          enabled: true
+        host.cpu.model.id:
+          enabled: true
+        host.cpu.model.name:
+          enabled: true
+        host.cpu.stepping:
+          enabled: true
+        host.cpu.cache.l2.size:
+          enabled: true
+        os.description:
+          enabled: true
+        os.type:
+          enabled: true
+
+  # Enriches spans with Elastic APM fields such as transaction.name.
+  elasticapm:
+
+exporters:
+  elasticsearch/otel:
+    # On macOS with podman, use http://host.containers.internal:9200
+    endpoints: [ "http://localhost:9200" ]
+
+service:
+  pipelines:
+    metrics/hostmetrics:
+      receivers: [hostmetrics/system]
+      processors: [resourcedetection]
+      exporters: [elasticsearch/otel]
+
+    # resourcedetection is here so telemetrygen's spans carry the same
+    # host.name as the host metrics; a real SDK would normally set it itself.
+    traces:
+      receivers: [otlp]
+      processors: [resourcedetection, elasticapm]
+      exporters: [elasticapm, elasticsearch/otel]
+
+    metrics/aggregated-metrics:
+      receivers: [elasticapm]
+      exporters: [elasticsearch/otel]
+
+    # metrics/docker:
+    #   receivers: [docker_stats]
+    #   processors: [resourcedetection]
+    #   exporters: [elasticsearch/otel]
+
+    logs:
+      receivers: [filelog/platformlogs, otlp]
+      processors: [resourcedetection]
+      exporters: [elasticsearch/otel]
