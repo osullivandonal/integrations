@@ -11,6 +11,13 @@
 #   ./integration_tests/run.sh
 #   PACKAGE=system_otel STACK_VERSION=9.6.0 ./integration_tests/run.sh
 #   KEEP=1 ./integration_tests/run.sh      # leave the containers running to debug
+#
+# Other settings:
+#   FEATURE_GATES     comma-separated collector feature gates, e.g.
+#                     FEATURE_GATES=scraper.process.EmitV1SystemConventions
+#   INTEGRATIONS_DIR  directory that contains packages/ (default: the repo root)
+#   SETTLE_SECONDS    extra wait after data lands, so counters have several
+#                     samples for RATE() (default: 0)
 
 set -euo pipefail
 
@@ -20,6 +27,8 @@ RUNTIME="${CONTAINER_RUNTIME:-podman}"
 ES_URL="${ES_URL:-http://localhost:9200}"
 OTLP_ENDPOINT="${OTLP_ENDPOINT:-localhost:4317}"
 KEEP="${KEEP:-0}"
+FEATURE_GATES="${FEATURE_GATES:-}"
+SETTLE_SECONDS="${SETTLE_SECONDS:-0}"
 # Index patterns that must contain documents before the tests start.
 # These are what system_otel needs; extend the list for other packages.
 WAIT_FOR="${WAIT_FOR:-metrics-hostmetricsreceiver.otel-* metrics-transaction.1m.otel-* traces-*.otel-* logs-*.otel-*}"
@@ -27,6 +36,11 @@ WAIT_FOR="${WAIT_FOR:-metrics-hostmetricsreceiver.otel-* metrics-transaction.1m.
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(dirname "$HERE")"
 CONFIG="$HERE/edot-collector-config.yml"
+# Where the test looks for packages/<name>/kibana/dashboard. Made absolute
+# because go test runs from inside integration_tests/.
+PACKAGES_ROOT="${INTEGRATIONS_DIR:-$ROOT}"
+[ -d "$PACKAGES_ROOT/packages" ] || { echo "ERROR: no packages/ directory under $PACKAGES_ROOT" >&2; exit 1; }
+PACKAGES_ROOT="$(cd "$PACKAGES_ROOT" && pwd)"
 ES_NAME="contract-es"
 COLLECTOR_NAME="contract-edot"
 
@@ -88,16 +102,22 @@ echo "Elasticsearch is up"
 
 # ---------- 2. EDOT collector ----------
 
-log "Starting EDOT collector $STACK_VERSION"
+collector_args=(--config /etc/otelcol-config.yml)
+if [ -n "$FEATURE_GATES" ]; then
+  collector_args+=("--feature-gates=$FEATURE_GATES")
+fi
+
+log "Starting EDOT collector $STACK_VERSION${FEATURE_GATES:+ with feature gates: $FEATURE_GATES}"
 # If the mounts are denied on an SELinux host, add: --security-opt label=disable
 "$RUNTIME" run -d --name "$COLLECTOR_NAME" \
   --network host \
   --user 0:0 \
   -e ELASTIC_AGENT_OTEL=true \
   -v /:/hostfs:ro \
+  -v /var/run/docker.sock:/var/run/docker.sock \
   -v "$CONFIG:/etc/otelcol-config.yml:ro" \
   "docker.io/elastic/elastic-agent:$STACK_VERSION" \
-  --config /etc/otelcol-config.yml >/dev/null
+  "${collector_args[@]}" >/dev/null
 
 otlp_host="${OTLP_ENDPOINT%:*}"
 otlp_port="${OTLP_ENDPOINT##*:}"
@@ -139,10 +159,15 @@ for pattern in $WAIT_FOR; do
   done
 done
 
+if [ "$SETTLE_SECONDS" -gt 0 ]; then
+  echo "  waiting ${SETTLE_SECONDS}s more for additional samples"
+  sleep "$SETTLE_SECONDS"
+fi
+
 # ---------- 5. Tests ----------
 
 log "Running tests for $PACKAGE"
 cd "$ROOT"
 # -count=1 disables Go's test cache, which cannot see that Elasticsearch changed.
-INTEGRATIONS_DIR="$ROOT" PACKAGE="$PACKAGE" ES_URL="$ES_URL" \
+INTEGRATIONS_DIR="$PACKAGES_ROOT" PACKAGE="$PACKAGE" ES_URL="$ES_URL" \
   go test -count=1 -v ./integration_tests/

@@ -24,6 +24,9 @@ receivers:
       network:
       processes:
       load:
+      # Per-process metrics (process.cpu.time and friends).
+      process:
+        mute_process_all_errors: true
 
   # Host log files. If your EDOT version rejects "filelog", use "file_log"
   # (the receiver was renamed upstream).
@@ -33,8 +36,8 @@ receivers:
 
   # Container metrics from the Docker socket (for docker_otel).
   # Needs CONTAINER_RUNTIME=docker so the collector can read the socket.
-  # docker_stats:
-  #   collection_interval: 10s
+  docker_stats:
+    collection_interval: 10s
 
   # Traces and logs from telemetrygen (or any SDK).
   otlp:
@@ -107,10 +110,10 @@ service:
       receivers: [elasticapm]
       exporters: [elasticsearch/otel]
 
-    # metrics/docker:
-    #   receivers: [docker_stats]
-    #   processors: [resourcedetection]
-    #   exporters: [elasticsearch/otel]
+    metrics/docker:
+      receivers: [docker_stats]
+      processors: [resourcedetection]
+      exporters: [elasticsearch/otel]
 
     logs:
       receivers: [filelog/platformlogs, otlp]
