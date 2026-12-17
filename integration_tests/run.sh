@@ -29,6 +29,7 @@ OTLP_ENDPOINT="${OTLP_ENDPOINT:-localhost:4317}"
 KEEP="${KEEP:-0}"
 FEATURE_GATES="${FEATURE_GATES:-}"
 SETTLE_SECONDS="${SETTLE_SECONDS:-0}"
+TELEMETRYGEN="${TELEMETRYGEN:-0}"
 # Index patterns that must contain documents before the tests start.
 # These are what system_otel needs; extend the list for other packages.
 WAIT_FOR="${WAIT_FOR:-metrics-hostmetricsreceiver.otel-* metrics-transaction.1m.otel-* traces-*.otel-* logs-*.otel-*}"
@@ -134,15 +135,17 @@ echo "Collector is accepting OTLP on $OTLP_ENDPOINT"
 
 # ---------- 3. telemetrygen ----------
 
-if ! command -v telemetrygen >/dev/null; then
-  log "Installing telemetrygen"
-  go install github.com/open-telemetry/opentelemetry-collector-contrib/cmd/telemetrygen@latest
-  PATH="$PATH:$(go env GOPATH)/bin"
-fi
+if [ "${TELEMETRYGEN:-1}" = "1" ]; then
+  if ! command -v telemetrygen >/dev/null; then
+    log "Installing telemetrygen"
+    go install github.com/open-telemetry/opentelemetry-collector-contrib/cmd/telemetrygen@latest
+    PATH="$PATH:$(go env GOPATH)/bin"
+  fi
 
-log "Sending traces and logs"
-telemetrygen traces --otlp-insecure --otlp-endpoint "$OTLP_ENDPOINT" --duration 20s >/dev/null 2>&1
-telemetrygen logs   --otlp-insecure --otlp-endpoint "$OTLP_ENDPOINT" --duration 5s  >/dev/null 2>&1
+  log "Sending traces and logs"
+  telemetrygen traces --otlp-insecure --otlp-endpoint "$OTLP_ENDPOINT" --duration 20s >/dev/null 2>&1
+  telemetrygen logs   --otlp-insecure --otlp-endpoint "$OTLP_ENDPOINT" --duration 5s  >/dev/null 2>&1
+fi
 
 # ---------- 4. Wait for the data ----------
 
